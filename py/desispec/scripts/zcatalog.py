@@ -45,6 +45,22 @@ from desispec.specscore import compute_coadd_tsnr_scores
 from desispec.util import parse_keyval
 from desispec import validredshifts
 from desispec.tsnr import tsnr2_to_efftime, program_to_tsnr2_colname
+from desispec.maskbits import fibermask
+
+#- Known missing files in DR1 (iron); see desispec issue #2916.
+#- These are filled with placeholder values; any other missing file is an error.
+#- tile-qa missing because too few petals were flux-calibrated;
+#- QAFIBERSTATUS is filled with COADD_FIBERSTATUS | all BADPETAL* bits.
+KNOWN_MISSING_TILEQA_FILES = [
+    'tile-qa-80715-thru20210115.fits',
+]
+#- emline fits failed (job timeouts); emline columns are filled with NaN.
+KNOWN_MISSING_EMLINE_FILES = [
+    'emline-special-backup-3047.fits',
+    'emline-special-backup-3052.fits',
+    'emline-5-82406-thru20211118.fits',
+    'emline-6-82406-thru20211118.fits',
+]
 
 def load_sv1_ivar_w12(hpix, targetids):
     """
@@ -120,14 +136,25 @@ def _match_qa_targets(table, targetids, filename):
     return table
 
 
-def _read_qafiberstatus(rrfile, targetids):
-    """Read tile-qa QAFIBERSTATUS, matched to Redrock rows."""
+def _read_qafiberstatus(rrfile, targetids, coadd_fiberstatus):
+    """
+    Read tile-qa QAFIBERSTATUS, matched to Redrock rows.
+
+    If the tile-qa file is one of the KNOWN_MISSING_TILEQA_FILES, return
+    coadd_fiberstatus with all BADPETAL* bits set as a placeholder.
+    """
+    log = get_logger()
 
     # Map redrock -> tile-qa filepath, dropping petal N
     # /path/to/redrock-N-TILEID-blat.fits -> /path/to/tile-qa-TILEID-blat.fits
     dirname, basename = os.path.split(rrfile)
     tmp = basename.split('-')
     tileqa_file = os.path.join(dirname, '-'.join(['tile-qa'] + tmp[2:]))
+
+    if not os.path.exists(tileqa_file) and os.path.basename(tileqa_file) in KNOWN_MISSING_TILEQA_FILES:
+        badpetal = fibermask.mask('BADPETALPOS|BADPETALSKY|BADPETALSTDSTAR|BADPETALFLUXCAL|BADPETALSNR')
+        log.warning(f'Known missing {tileqa_file}; setting QAFIBERSTATUS = COADD_FIBERSTATUS | {badpetal}')
+        return np.array(coadd_fiberstatus) | np.int32(badpetal)
 
     tileqa = Table(fitsio.read(tileqa_file, 'FIBERQA',
                               columns=['TARGETID', 'QAFIBERSTATUS']))
@@ -230,8 +257,17 @@ def read_redrock(rrfile, group=None, pertile=False, counter=None):
     qso_mgii_file = replace_prefix(rrfile, 'redrock', 'qso_mgii')
     qso_qn_file = replace_prefix(rrfile, 'redrock', 'qso_qn')
 
-    with fitsio.FITS(emline_file) as fx:
-        emline = Table(fx['EMLINEFIT'].read())
+    emline_cols = ['OII_FLUX', 'OII_FLUX_IVAR', 'OIII_FLUX', 'OIII_FLUX_IVAR']
+
+    if not os.path.exists(emline_file) and os.path.basename(emline_file) in KNOWN_MISSING_EMLINE_FILES:
+        log.warning(f'Known missing {emline_file}; filling {emline_cols} with NaN')
+        emline = Table()
+        emline['TARGETID'] = redshifts['TARGETID']
+        for col in emline_cols:
+            emline[col] = np.full(len(redshifts), np.nan, dtype=np.float32)
+    else:
+        with fitsio.FITS(emline_file) as fx:
+            emline = Table(fx['EMLINEFIT'].read())
     with fitsio.FITS(qso_mgii_file) as fx:
         qso_mgii = Table(fx['MGII'].read())
     with fitsio.FITS(qso_qn_file) as fx:
@@ -246,7 +282,6 @@ def read_redrock(rrfile, group=None, pertile=False, counter=None):
     fmcols = list(fibermap.dtype.names)
     fmcols.remove('TARGETID')
 
-    emline_cols = ['OII_FLUX', 'OII_FLUX_IVAR', 'OIII_FLUX', 'OIII_FLUX_IVAR']
     qso_mgii_cols = ['IS_QSO_MGII']
     qso_qn_cols = ['IS_QSO_QN_NEW_RR', 'C_LYA', 'C_CIV', 'C_CIII', 'C_MgII', 'C_Hbeta', 'C_Halpha', 'Z_NEW', 'ZERR_NEW']
 
@@ -262,7 +297,8 @@ def read_redrock(rrfile, group=None, pertile=False, counter=None):
         ], join_type='exact')
 
     if group == 'cumulative':
-        data['QAFIBERSTATUS'] = _read_qafiberstatus(rrfile, redshifts['TARGETID'])
+        data['QAFIBERSTATUS'] = _read_qafiberstatus(rrfile, redshifts['TARGETID'],
+                                                    data['COADD_FIBERSTATUS'])
 
     #
     # These old columns show up in zbest files. They have been replaced with
