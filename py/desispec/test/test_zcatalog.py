@@ -12,9 +12,9 @@ import fitsio
 from astropy.table import Table, Column
 
 from desispec.io.util import write_bintable
+from desispec.io.table import get_column_units
 from desispec.zcatalog import (find_primary_spectra, _get_survey_program_from_filename,
-                               update_table_columns, _get_column_units,
-                               create_summary_catalog)
+                               update_table_columns, create_summary_catalog)
 
 
 class TestZCatalog(unittest.TestCase):
@@ -171,15 +171,6 @@ class TestZCatalog(unittest.TestCase):
         write_bintable(basefile+'-extra.fits', extra, header=header, extname='ZCATALOG_EXTRA',
                        units={'OII_FLUX': '10**-17 erg/(s cm2)'}, clobber=True)
 
-    def test__get_column_units(self):
-        """Test reading column units from a FITS table header.
-        """
-        with tempfile.TemporaryDirectory() as tmpdir:
-            self._write_zcat_inputs(tmpdir, 'main', 'dark', [1, 2, 3])
-            filename = os.path.join(tmpdir, 'main', 'zpix-main-dark.fits')
-            units = _get_column_units(filename, 'ZCATALOG')
-            self.assertDictEqual(units, {'TARGET_RA': 'deg', 'EFFTIME_SPEC': 's'})
-
     def test_create_summary_catalog_units(self):
         """Test that create_summary_catalog propagates column units from the inputs.
         """
@@ -195,7 +186,7 @@ class TestZCatalog(unittest.TestCase):
             }
             for basename, expected_units in expected.items():
                 filename = os.path.join(tmpdir, 'zall', basename)
-                units = _get_column_units(filename, 1)
+                units = get_column_units(filename, 1)
                 self.assertDictEqual(units, expected_units, basename)
 
             zall = fitsio.read(os.path.join(tmpdir, 'zall', 'zall-pix-test.fits'))

@@ -299,6 +299,47 @@ class TestIO(unittest.TestCase):
         tx = read_table(testfile, columns=('a', 'blat'))
         self.assertEqual(tx.colnames, ['a', 'blat'])
 
+    def test_read_table_units(self):
+        """test column units in desispec.io.table.read_table and get_column_units"""
+        import astropy.units as u
+        from ..io.table import read_table, get_column_units
+        from ..io.util import write_bintable
+
+        t = Table()
+        t['RA'] = [1.0, 2.0]
+        t['FLUX'] = [1.0, 2.0]
+        t['IVAR'] = [1.0, 2.0]
+        t['ID'] = [1, 2]
+        units = {'RA': 'deg', 'FLUX': 'nanomaggy', 'IVAR': 'nanomaggy^-2'}
+
+        testfile = os.path.join(self.testDir, 'testtable_units.fits')
+        write_bintable(testfile, t, extname='TABLE', units=units, clobber=True)
+
+        #- unit strings are returned as written, including non-FITS-standard units
+        self.assertDictEqual(get_column_units(testfile), units)
+        self.assertDictEqual(get_column_units(testfile, 'TABLE'), units)
+        self.assertDictEqual(get_column_units(testfile, 1), units)
+
+        #- read_table sets the column units
+        tx = read_table(testfile)
+        self.assertEqual(tx['RA'].unit, u.deg)
+        self.assertEqual(tx['FLUX'].unit, u.Unit('nanomaggy'))
+        self.assertEqual(tx['IVAR'].unit, u.Unit('nanomaggy^-2'))
+        self.assertIsNone(tx['ID'].unit)
+
+        #- also for a subset of columns
+        tx = read_table(testfile, columns=('RA', 'ID'))
+        self.assertEqual(tx.colnames, ['RA', 'ID'])
+        self.assertEqual(tx['RA'].unit, u.deg)
+        self.assertIsNone(tx['ID'].unit)
+
+        #- no units
+        write_bintable(testfile, t, extname='TABLE', clobber=True)
+        self.assertDictEqual(get_column_units(testfile), dict())
+        tx = read_table(testfile)
+        for col in tx.colnames:
+            self.assertIsNone(tx[col].unit)
+
     #- Some macs fail `assert_called_with` tests due to equivalent paths
     #- of `/private/var` vs. `/var`, so skip this test on Macs.
     @unittest.skipIf(sys.platform == 'darwin', "Skipping memmap test on Mac.")

@@ -45,10 +45,10 @@ import numpy as np
 import os
 from glob import glob
 from astropy.table import Table, Column, MaskedColumn, vstack
-import fitsio
 
 ## DESI related functions
 from desispec.io import specprod_root, read_table
+from desispec.io.table import get_column_units
 from desispec.io.util import get_tempfilename, write_bintable
 from desiutil.log import get_logger
 import desiutil.depend
@@ -166,31 +166,6 @@ def _get_survey_program_from_filename(filename):
     return survey, program
 
 
-def _get_column_units(filename, ext):
-    """
-    Return a dict of column units from the TUNITnn keywords of a FITS table header.
-
-    Parameters
-    ----------
-    filename : str
-        Path to the FITS file.
-    ext : str or int
-        EXTNAME or extension number of the table HDU.
-
-    Returns
-    -------
-    dict
-        Dictionary of units[COLNAME] for the columns that have TUNITnn keywords.
-    """
-    hdr = fitsio.read_header(filename, ext=ext)
-    units = dict()
-    for i in range(1, hdr['TFIELDS']+1):
-        unit_key = f'TUNIT{i}'
-        if unit_key in hdr and hdr[unit_key].strip() != '':
-            units[hdr[f'TTYPE{i}']] = hdr[unit_key]
-    return units
-
-
 def create_summary_catalog(specgroup, indir=None, specprod=None,
                            columns_list=None):
     """
@@ -290,8 +265,9 @@ def create_summary_catalog(specgroup, indir=None, specprod=None,
         ## Handle DEPNAMnn DEPVERnn keyword merging separately
         dependencies = dict()
 
-        ## Column units from the input headers; read_table does not propagate TUNITnn,
-        ## so collect them here and pass them to write_bintable
+        ## Column unit strings from the input headers, passed to write_bintable;
+        ## the astropy column units set by read_table can't be used for this
+        ## because astropy can't write non-FITS-standard units such as nanomaggy
         units = dict()
 
         if file_extension=='ZCATALOG':
@@ -310,7 +286,7 @@ def create_summary_catalog(specgroup, indir=None, specprod=None,
             t = read_table(filename, ext=file_extension)
 
             ## Collect the column units, warning if they are inconsistent between inputs
-            for colname, unit in _get_column_units(filename, file_extension).items():
+            for colname, unit in get_column_units(filename, ext=file_extension).items():
                 if colname in units and units[colname] != unit:
                     log.warning(f'{basefile} {colname} units {unit} differ from previous '
                                 f'inputs {units[colname]}; keeping {units[colname]}')
