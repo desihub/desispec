@@ -5,7 +5,9 @@ desispec Change Log
 0.73.6 (unreleased)
 -------------------
 
-* No changes yet.
+* Keep ``DESI_TARGET`` for cmx/SV sky fibers in zcatalogs (PR `#2922`_).
+
+.. _`#2922`: https://github.com/desihub/desispec/pull/2922
 
 0.73.5 (2026-11-13)
 -------------------
