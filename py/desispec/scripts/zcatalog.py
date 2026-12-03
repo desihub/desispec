@@ -894,11 +894,18 @@ def main(args=None):
         zcat['MW_TRANSMISSION_'+band][~invalid_ebv] = mwdust_transmission(
             zcat['EBV'][~invalid_ebv], band, 'S', match_legacy_surveys=True).astype(np.float32)
 
-    # Remove main-survey target bits for CMX and SVn surveys (they are not the actual main-survey target bits)
+    # Remove main-survey target bits for CMX and SVn surveys (they are not the actual main-survey target bits),
+    # except that DESI_TARGET is kept for sky fibers: their SKY/BAD_SKY/SUPP_SKY bits (and any other bits
+    # set on them, e.g. NEAR_BRIGHT_OBJECT) are only recorded in DESI_TARGET, not in the survey-specific
+    # columns. DESI_TARGET is set to 0 for all other fibers.
     if survey in ('cmx', 'sv1', 'sv2', 'sv3'):
-        for col in ['DESI_TARGET', 'BGS_TARGET', 'MWS_TARGET', 'SCND_TARGET']:
+        for col in ['BGS_TARGET', 'MWS_TARGET', 'SCND_TARGET']:
             if col in zcat.colnames:
                 zcat.remove_column(col)
+        if 'DESI_TARGET' in zcat.colnames:
+            sky_bits = desi_mask.mask('SKY|BAD_SKY|SUPP_SKY')
+            is_sky = (zcat['DESI_TARGET'] & sky_bits) != 0
+            zcat['DESI_TARGET'][~is_sky] = 0
     elif survey not in ('main', 'special'):
         # valid survey should already be checked at start, but belt-and-suspenders re-check here
         # to avoid silently guessing what a new survey should do
