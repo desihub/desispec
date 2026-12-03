@@ -251,6 +251,51 @@ class TestIO(unittest.TestCase):
         #
         write_bintable(self.testfile, data, header=hdr, extname='FOOBAR', clobber=True)
 
+    def test_write_bintable_units(self):
+        """Test units in write_bintable, including tables that already have column units.
+        """
+        from ..io.util import write_bintable
+
+        def tunit_cards(filename):
+            """Return list of (keyword, value) for the TTYPE/TFORM/TUNIT cards"""
+            hdr = fits.getheader(filename, 1)
+            return [(c.keyword, c.value) for c in hdr.cards if c.keyword[0:5] in ('TTYPE', 'TFORM', 'TUNIT')]
+
+        units = {'RA': 'deg', 'PM': 'mas yr^-1', 'FLUX': 'nanomaggy'}
+        expected = [('TTYPE1', 'RA'), ('TFORM1', 'D'), ('TUNIT1', 'deg'),
+                    ('TTYPE2', 'PM'), ('TFORM2', 'D'), ('TUNIT2', 'mas yr^-1'),
+                    ('TTYPE3', 'FLUX'), ('TFORM3', 'D'), ('TUNIT3', 'nanomaggy'),
+                    ('TTYPE4', 'ID'), ('TFORM4', 'K')]
+
+        #- Table without column units: TUNITnn added after TFORMnn
+        t = Table()
+        t['RA'] = [1.0, 2.0]
+        t['PM'] = [1.0, 2.0]
+        t['FLUX'] = [1.0, 2.0]
+        t['ID'] = np.array([1, 2], dtype=np.int64)
+        write_bintable(self.testfile, t, extname='TABLE', units=units, clobber=True)
+        self.assertListEqual(tunit_cards(self.testfile), expected)
+        self.assertEqual(fits.getheader(self.testfile, 1).comments['TUNIT2'], 'PM units')
+
+        #- Table with column units that astropy writes differently ('mas yr-1')
+        #- or can't write ('nmgy'): no duplicate TUNITnn, and the requested strings are kept
+        t['RA'].unit = 'deg'
+        t['PM'].unit = 'mas yr^-1'
+        t['FLUX'].unit = 'nanomaggy'
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', AstropyUserWarning)  #- nmgy can't be written by astropy
+            write_bintable(self.testfile, t, extname='TABLE', units=units, clobber=True)
+        self.assertListEqual(tunit_cards(self.testfile), expected)
+
+        #- Column units are kept for columns not in the units dict
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', AstropyUserWarning)
+            write_bintable(self.testfile, t, extname='TABLE', units={'FLUX': 'nanomaggy'}, clobber=True)
+        hdr = fits.getheader(self.testfile, 1)
+        self.assertEqual(hdr['TUNIT1'], 'deg')
+        self.assertEqual(hdr['TUNIT3'], 'nanomaggy')
+        os.remove(self.testfile)
+
     def test_read_table(self):
         """test desispec.io.table.read_table"""
         from ..io.table import read_table
