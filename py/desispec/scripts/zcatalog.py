@@ -25,6 +25,7 @@ from numpy.lib.recfunctions import append_fields, drop_fields
 import fitsio
 from astropy.table import Table, hstack, vstack
 import astropy.constants
+import astropy.io.fits
 
 from desiutil.log import get_logger, DEBUG
 from desiutil.annotate import load_csv_units
@@ -218,7 +219,11 @@ def read_redrock(rrfile, group=None, pertile=False, recoadd_fibermap=False, coun
             #- e.g. to pick up fixes made after the Redrock files were produced
             spectra_filename = checkgzip(replace_prefix(rrfile, 'redrock', 'spectra'))
             log.info('Recoadding fibermap from %s.', os.path.basename(spectra_filename))
-            fibermap_orig = Table(fitsio.read(spectra_filename, ext='FIBERMAP'))
+            #- Read only the FIBERMAP HDU. For gzipped spectra files, astropy reads the
+            #- file as a stream and stops after FIBERMAP, whereas fitsio decompresses
+            #- the whole (multi-GB) file first, which is ~100x slower
+            with astropy.io.fits.open(spectra_filename, lazy_load_hdus=True) as hdus:
+                fibermap_orig = Table(hdus['FIBERMAP'].data)
             fibermap, expfibermap = coadd_fibermap(fibermap_orig, onetile=pertile)
         else:
             fibermap = Table(fx['FIBERMAP'].read())
