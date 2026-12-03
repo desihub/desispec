@@ -162,7 +162,7 @@ def _read_qafiberstatus(rrfile, targetids, coadd_fiberstatus):
 
     return np.array(tileqa['QAFIBERSTATUS'])
 
-def read_redrock(rrfile, group=None, pertile=False, counter=None):
+def read_redrock(rrfile, group=None, pertile=False, recoadd_fibermap=False, counter=None):
     """
     Read Redrock, emline, mgii, and qso_qn files, combining HDUs into single table
 
@@ -172,6 +172,9 @@ def read_redrock(rrfile, group=None, pertile=False, counter=None):
     Options:
         group (str): add group-specific columns for cumulative, pernight, healpix
         pertile (bool): input Redrock file is single tile (not healpix)
+        recoadd_fibermap (bool): recompute FIBERMAP and EXP_FIBERMAP from the
+            per-exposure fibermap in the spectra file in the same directory,
+            instead of using the ones in the Redrock file
         counter (tuple): (i,n) log loading ith file out of n
 
     Returns (zcat, expfibermap) where zcat is a join of the redrock REDSHIFTS
@@ -210,6 +213,13 @@ def read_redrock(rrfile, group=None, pertile=False, counter=None):
             fibermap, expfibermap = coadd_fibermap(fibermap_orig, onetile=pertile)
             if zbest_file:
                 fibermap.sort(['TARGETID'])
+        elif recoadd_fibermap:
+            #- Recompute the coadded fibermap with the current coadd_fibermap(),
+            #- e.g. to pick up fixes made after the Redrock files were produced
+            spectra_filename = checkgzip(replace_prefix(rrfile, 'redrock', 'spectra'))
+            log.info('Recoadding fibermap from %s.', os.path.basename(spectra_filename))
+            fibermap_orig = Table(fitsio.read(spectra_filename, ext='FIBERMAP'))
+            fibermap, expfibermap = coadd_fibermap(fibermap_orig, onetile=pertile)
         else:
             fibermap = Table(fx['FIBERMAP'].read())
             expfibermap = Table(fx['EXP_FIBERMAP'].read())
@@ -650,6 +660,7 @@ def main(args=None):
     read_args = list()
     for ifile, rrfile in enumerate(redrockfiles):
         read_args.append(dict(rrfile=rrfile, group=args.group, pertile=pertile,
+                              recoadd_fibermap=args.recoadd_fibermap,
                               counter=(ifile+1, nfiles)))
 
     #- Read individual Redrock files
