@@ -45,6 +45,7 @@ import numpy as np
 import os
 from glob import glob
 from astropy.table import Table, Column, MaskedColumn, vstack
+import fitsio
 
 ## DESI related functions
 from desispec.io import specprod_root, read_table
@@ -165,6 +166,31 @@ def _get_survey_program_from_filename(filename):
     return survey, program
 
 
+def _get_column_units(filename, ext):
+    """
+    Return a dict of column units from the TUNITnn keywords of a FITS table header.
+
+    Parameters
+    ----------
+    filename : str
+        Path to the FITS file.
+    ext : str or int
+        EXTNAME or extension number of the table HDU.
+
+    Returns
+    -------
+    dict
+        Dictionary of units[COLNAME] for the columns that have TUNITnn keywords.
+    """
+    hdr = fitsio.read_header(filename, ext=ext)
+    units = dict()
+    for i in range(1, hdr['TFIELDS']+1):
+        unit_key = f'TUNIT{i}'
+        if unit_key in hdr and hdr[unit_key].strip() != '':
+            units[hdr[f'TTYPE{i}']] = hdr[unit_key]
+    return units
+
+
 def create_summary_catalog(specgroup, indir=None, specprod=None,
                            columns_list=None):
     """
@@ -264,6 +290,10 @@ def create_summary_catalog(specgroup, indir=None, specprod=None,
         ## Handle DEPNAMnn DEPVERnn keyword merging separately
         dependencies = dict()
 
+        ## Column units from the input headers; read_table does not propagate TUNITnn,
+        ## so collect them here and pass them to write_bintable
+        units = dict()
+
         if file_extension=='ZCATALOG':
             zcat1 = zcat.copy()
         elif file_extension=='ZCATALOG_IMAGING':
@@ -280,6 +310,14 @@ def create_summary_catalog(specgroup, indir=None, specprod=None,
             ## Load the ZCATALOG table, along with the meta data
             log.info(f'Reading {filename}')
             t = read_table(filename, ext=file_extension)
+
+            ## Collect the column units, warning if they are inconsistent between inputs
+            for colname, unit in _get_column_units(filename, file_extension).items():
+                if colname in units and units[colname] != unit:
+                    log.warning(f'{basefile} {colname} units {unit} differ from previous '
+                                f'inputs {units[colname]}; keeping {units[colname]}')
+                else:
+                    units[colname] = unit
 
             # DR1 v2 zcat does not contain ZWARN_BEST or ZWARN in the primary catalog
             # We need to read ZWARN from the extra file
@@ -413,7 +451,7 @@ def create_summary_catalog(specgroup, indir=None, specprod=None,
         log.debug("Completed call to mergedep().")
         ## Write final output via a temporary filename
         tmpfile = get_tempfilename(output_filename)
-        write_bintable(tmpfile, final_table, extname=file_extension, clobber=True)
+        write_bintable(tmpfile, final_table, extname=file_extension, units=units, clobber=True)
         os.rename(tmpfile, output_filename)
         log.info(f'Wrote {output_filename}')
 
