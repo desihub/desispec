@@ -48,6 +48,7 @@ from astropy.table import Table, Column, MaskedColumn, vstack
 
 ## DESI related functions
 from desispec.io import specprod_root, read_table
+from desispec.io.table import get_column_units
 from desispec.io.util import get_tempfilename, write_bintable
 from desiutil.log import get_logger
 import desiutil.depend
@@ -264,6 +265,11 @@ def create_summary_catalog(specgroup, indir=None, specprod=None,
         ## Handle DEPNAMnn DEPVERnn keyword merging separately
         dependencies = dict()
 
+        ## Column unit strings from the input headers, passed to write_bintable;
+        ## the astropy column units set by read_table can't be used for this
+        ## because astropy can't write non-FITS-standard units such as nanomaggy
+        units = dict()
+
         if file_extension=='ZCATALOG':
             zcat1 = zcat.copy()
         elif file_extension=='ZCATALOG_IMAGING':
@@ -278,6 +284,14 @@ def create_summary_catalog(specgroup, indir=None, specprod=None,
             ## Load the ZCATALOG table, along with the meta data
             log.info(f'Reading {filename}')
             t = read_table(filename, ext=file_extension)
+
+            ## Collect the column units, warning if they are inconsistent between inputs
+            for colname, unit in get_column_units(filename, ext=file_extension).items():
+                if colname in units and units[colname] != unit:
+                    log.warning(f'{basefile} {colname} units {unit} differ from previous '
+                                f'inputs {units[colname]}; keeping {units[colname]}')
+                else:
+                    units[colname] = unit
 
             ## Merge DEPNAMnn and DEPVERnn, then remove from header
             desiutil.depend.mergedep(t.meta, dependencies)
@@ -397,7 +411,7 @@ def create_summary_catalog(specgroup, indir=None, specprod=None,
         log.debug("Completed call to mergedep().")
         ## Write final output via a temporary filename
         tmpfile = get_tempfilename(output_filename)
-        write_bintable(tmpfile, final_table, extname=file_extension, clobber=True)
+        write_bintable(tmpfile, final_table, extname=file_extension, units=units, clobber=True)
         os.rename(tmpfile, output_filename)
         log.info(f'Wrote {output_filename}')
 

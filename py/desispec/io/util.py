@@ -267,9 +267,11 @@ def write_bintable(filename, data, header=None, comments=None, units=None,
                 if tunit_key in hdu.header and hdu.header[tunit_key] != units[colname]:
                     log.warning(f'Overriding {colname} units {hdu.header[tunit_key]} -> {units[colname]}')
 
-                # Add TUNITnn key after TFORMnn key (which is right after TTYPEnn)
-                tform_key = 'TFORM'+str(i)
-                hdu.header.insert(tform_key, (tunit_key, units[colname], colname+' units'), after=True)
+                # Set the unit on the column definition rather than only in the header:
+                # astropy keeps TUNITnn in sync with the column definitions (placing it
+                # after TFORMnn), and would otherwise revert or duplicate it on write
+                hdu.columns[i-1].unit = units[colname]
+                hdu.header[tunit_key] = (units[colname], colname+' units')
     log.debug("hdu units and comments processed.")
     #
     # Add checksum cards.

@@ -3,14 +3,18 @@ Test desispec.zcatalog
 """
 
 import os
+import tempfile
 import unittest
 from unittest.mock import patch, call, MagicMock
 
 import numpy as np
+import fitsio
 from astropy.table import Table, Column
 
+from desispec.io.util import write_bintable
+from desispec.io.table import get_column_units
 from desispec.zcatalog import (find_primary_spectra, _get_survey_program_from_filename,
-                               update_table_columns)
+                               update_table_columns, create_summary_catalog)
 
 
 class TestZCatalog(unittest.TestCase):
@@ -133,3 +137,57 @@ class TestZCatalog(unittest.TestCase):
             t2 = update_table_columns(t, columns_list=['TARGETID', 'SURVEY',
                                                        'PROGRAM', 'FOOBAR'])
         mock_log.debug.assert_has_calls([call("columns_list is user-supplied"),])
+
+    def _write_zcat_inputs(self, indir, survey, program, targetids):
+        """Write minimal zpix ZCATALOG, -imaging and -extra input files with units.
+        """
+        n = len(targetids)
+        outdir = os.path.join(indir, survey)
+        os.makedirs(outdir, exist_ok=True)
+        basefile = os.path.join(outdir, f'zpix-{survey}-{program}')
+        header = {'SURVEY': survey, 'PROGRAM': program}
+
+        zcat = Table()
+        zcat['TARGETID'] = np.asarray(targetids, dtype=np.int64)
+        zcat['TARGET_RA'] = np.linspace(10, 20, n)
+        zcat['ZWARN'] = np.zeros(n, dtype=np.int64)
+        zcat['EFFTIME_SPEC'] = np.ones(n)
+        zcat['ZCAT_NSPEC'] = np.ones(n, dtype=np.int16)
+        zcat['ZCAT_PRIMARY'] = np.ones(n, dtype=bool)
+        zcat[f'{survey.upper()}_DESI_TARGET'] = np.ones(n, dtype=np.int64)
+        write_bintable(basefile+'.fits', zcat, header=header, extname='ZCATALOG',
+                       units={'TARGET_RA': 'deg', 'EFFTIME_SPEC': 's'}, clobber=True)
+
+        imaging = Table()
+        imaging['TARGETID'] = zcat['TARGETID']
+        imaging['FLUX_G'] = np.ones(n, dtype=np.float32)
+        imaging['FLUX_IVAR_G'] = np.ones(n, dtype=np.float32)
+        write_bintable(basefile+'-imaging.fits', imaging, header=header, extname='ZCATALOG_IMAGING',
+                       units={'FLUX_G': 'nanomaggy', 'FLUX_IVAR_G': 'nanomaggy^-2'}, clobber=True)
+
+        extra = Table()
+        extra['TARGETID'] = zcat['TARGETID']
+        extra['OII_FLUX'] = np.ones(n, dtype=np.float32)
+        write_bintable(basefile+'-extra.fits', extra, header=header, extname='ZCATALOG_EXTRA',
+                       units={'OII_FLUX': '10**-17 erg/(s cm2)'}, clobber=True)
+
+    def test_create_summary_catalog_units(self):
+        """Test that create_summary_catalog propagates column units from the inputs.
+        """
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self._write_zcat_inputs(tmpdir, 'main', 'dark', [1, 2, 3])
+            self._write_zcat_inputs(tmpdir, 'sv1', 'dark', [2, 4])
+            create_summary_catalog('zpix', indir=tmpdir, specprod='test')
+
+            expected = {
+                'zall-pix-test.fits': {'TARGET_RA': 'deg', 'EFFTIME_SPEC': 's'},
+                'zall-pix-test-imaging.fits': {'FLUX_G': 'nanomaggy', 'FLUX_IVAR_G': 'nanomaggy^-2'},
+                'zall-pix-test-extra.fits': {'OII_FLUX': '10**-17 erg/(s cm2)'},
+            }
+            for basename, expected_units in expected.items():
+                filename = os.path.join(tmpdir, 'zall', basename)
+                units = get_column_units(filename, 1)
+                self.assertDictEqual(units, expected_units, basename)
+
+            zall = fitsio.read(os.path.join(tmpdir, 'zall', 'zall-pix-test.fits'))
+            self.assertEqual(len(zall), 5)
