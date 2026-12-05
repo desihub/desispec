@@ -2,11 +2,18 @@
 desispec Change Log
 ===================
 
-0.73.6 (unreleased)
+0.73.7 (unreleased)
 -------------------
 
+* No changes yet.
+
+0.73.6 (2026-12-04)
+-------------------
+
+* Update ``read_table`` to include units; propagate units to zall catalogs (PR `#2921`_)
 * Keep ``DESI_TARGET`` for cmx/SV sky fibers in zcatalogs (PR `#2922`_).
 
+.. _`#2921`: https://github.com/desihub/desispec/pull/2921
 .. _`#2922`: https://github.com/desihub/desispec/pull/2922
 
 0.73.5 (2026-11-13)
