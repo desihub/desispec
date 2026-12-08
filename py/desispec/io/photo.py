@@ -10,7 +10,7 @@ from glob import glob
 import numpy as np
 import fitsio
 
-from astropy.table import Table, vstack
+from astropy.table import Table, vstack, MaskedColumn
 import astropy.units as u
 from astropy.coordinates import SkyCoord
 
@@ -442,7 +442,7 @@ def gather_targetphot(input_cat, photocache=None, racolumn='TARGET_RA',
                 if 'ToO' in targetfile:
                     photo1 = Table.read(targetfile, guess=False, format='ascii.ecsv')
                     I = np.where(np.isin(photo1['TARGETID'], input_cat1['TARGETID']))[0]
-                    log.debug(f'Matched {len(I)} TOO targets')
+                    log.debug(f'Matched {len(I)} ToO targets')
                     if len(I) > 0:
                         photo1 = photo1[I]
                         _photo = Table(np.hstack(np.repeat(datamodel, len(I))))
@@ -966,8 +966,17 @@ def _gather_tractorphot_onebrick(input_cat, legacysurveydir, radius_match, racol
     assert(np.all(input_cat['BRICKNAME'] == input_cat['BRICKNAME'][0]))
     brick = input_cat['BRICKNAME'][0]
 
-    idr9 = np.where((input_cat['RELEASE'] > 0) * (input_cat['BRICKID'] > 0) *
-                    (input_cat['BRICK_OBJID'] > 0) * (input_cat['PHOTSYS'] != ''))[0]
+    if isinstance(input_cat['PHOTSYS'], MaskedColumn):
+        input_cat['PHOTSYS'].fill_value = ''
+        input_cat['PHOTSYS'] = input_cat['PHOTSYS'].filled()
+    # This cut is already applied when running desi-photometry, but if
+    # this is being called by other code, the cut is still necessary.
+    idr9 = np.where((input_cat['RELEASE'] > 0) & (input_cat['BRICKID'] > 0) &
+                    (input_cat['BRICK_OBJID'] > 0) &
+                    (input_cat['PHOTSYS'] != 'G') &
+                    (input_cat['PHOTSYS'] != 'P') &
+                    (input_cat['PHOTSYS'] != 'X') &
+                    (input_cat['PHOTSYS'] != ''))[0]
     ipos = np.delete(np.arange(len(input_cat)), idr9)
 
     out = Table(np.hstack(np.repeat(datamodel, len(np.atleast_1d(input_cat)))))
@@ -975,17 +984,26 @@ def _gather_tractorphot_onebrick(input_cat, legacysurveydir, radius_match, racol
 
     # DR9 targeting photometry exists
     if len(idr9) > 0:
-        assert(np.all(input_cat['PHOTSYS'][idr9] == input_cat['PHOTSYS'][idr9][0]))
+        good_photsys = np.all(input_cat['PHOTSYS'][idr9] == input_cat['PHOTSYS'][idr9][0])
+        if not good_photsys:
+            bad_photsys = str(np.unique(input_cat['PHOTSYS'][idr9]))
+            errmsg = f"Inconsistent values of PHOTSYS: {bad_photsys}!"
+            log.critical(errmsg)
+            raise ValueError(errmsg)
 
         # find the catalog
-        photsys = input_cat['PHOTSYS'][idr9][0]
+        photsys0 = input_cat['PHOTSYS'][idr9][0]
 
-        if photsys == 'S':
+        if photsys0 == 'S':
             region = 'south'
-        elif photsys == 'N':
+        elif photsys0 == 'N':
             region = 'north'
+        else:
+            errmsg = f"Unexpected value of PHOTSYS: {photsys0}!"
+            log.critical(errmsg)
+            raise ValueError(errmsg)
 
-        #raslice = np.array(['{:06d}'.format(int(ra*1000))[:3] for ra in input_cat['RA']])
+        # raslice = np.array(['{:06d}'.format(int(ra*1000))[:3] for ra in input_cat['RA']])
         tractorfile = os.path.join(legacysurveydir, region, 'tractor', brick[:3], f'tractor-{brick}.fits')
 
         if not os.path.isfile(tractorfile):
