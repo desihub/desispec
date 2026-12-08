@@ -442,7 +442,7 @@ def gather_targetphot(input_cat, photocache=None, racolumn='TARGET_RA',
                 if 'ToO' in targetfile:
                     photo1 = Table.read(targetfile, guess=False, format='ascii.ecsv')
                     I = np.where(np.isin(photo1['TARGETID'], input_cat1['TARGETID']))[0]
-                    log.debug(f'Matched {len(I)} TOO targets')
+                    log.debug(f'Matched {len(I)} ToO targets')
                     if len(I) > 0:
                         photo1 = photo1[I]
                         _photo = Table(np.hstack(np.repeat(datamodel, len(I))))
