@@ -8,6 +8,9 @@ desispec API
 .. automodule:: desispec.averagefluxcalibration
     :members:
 
+.. automodule:: desispec.bad2dfit
+    :members:
+
 .. automodule:: desispec.badcolumn
     :members:
 
@@ -396,6 +399,9 @@ desispec API
     :members:
 
 .. automodule:: desispec.scripts.qsoqn
+    :members:
+
+.. automodule:: desispec.scripts.refine_bad2dfit
     :members:
 
 .. automodule:: desispec.scripts.reformat_exptables

@@ -1,0 +1,17 @@
+#!/usr/bin/env python
+#
+# See top-level LICENSE.rst file for Copyright information
+#
+# -*- coding: utf-8 -*-
+
+"""
+Remove unnecessary BAD2DFIT flags from an existing frame file
+"""
+
+import sys
+import desispec.scripts.refine_bad2dfit as refine_bad2dfit
+
+if __name__ == '__main__':
+    args = refine_bad2dfit.parse()
+    sys.exit(refine_bad2dfit.main(args))
+
