@@ -296,6 +296,23 @@ class TestFiberFlat(unittest.TestCase):
             apply_fiberflat(frame, ff)
 
 
+    def test_reuse_fiberflat(self):
+        """Each frame should use the original flat for its heliocentric shift."""
+        wave = np.arange(5000., 5005.)
+        flat = np.array([[1., 1., 0.97, 1., 1.]])
+        ff = FiberFlat(wave, flat.copy(), np.ones_like(flat))
+
+        for scale in (1.00008, 0.99995):
+            frame = Frame(wave, np.ones_like(flat), np.ones_like(flat), spectrograph=0,
+                          meta=dict(CAMERA='b0', HELIOCOR=scale), suppress_res_warning=True)
+            apply_fiberflat(frame, ff)
+            shifted = np.interp(wave, wave * scale, flat[0])
+            np.testing.assert_allclose(frame.flux[0], 1 / shifted)
+            np.testing.assert_allclose(frame.ivar[0], 1 / (1 / shifted**2 + 1 / shifted**4))
+
+        np.testing.assert_array_equal(ff.fiberflat, flat)
+
+
     def test_apply_fiberflat_ivar(self):
         '''test error propagation in apply_fiberflat'''
         wave = np.arange(5000, 5010)
