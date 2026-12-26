@@ -836,10 +836,10 @@ def filter_fiberflat(fiberflat) :
     return fiberflat
 
 def apply_fiberflat(frame, fiberflat):
-    """Apply fiberflat to frame.  Modifies frame.flux and frame.ivar.
-       Checks whether an heliocentric correction has been applied
-       to the frame wavelength in which case also apply it to the
-       flat field array.
+    """Apply fiberflat to frame.  Modifies frame.flux, frame.ivar and frame.mask.
+
+    If the frame has a heliocentric correction, interpolate the flat onto
+    the frame wavelength grid without modifying the input fiberflat.
 
     Args:
         frame : `desispec.Frame` object
@@ -870,6 +870,7 @@ def apply_fiberflat(frame, fiberflat):
     """
     #- shorthand
     ff = fiberflat
+    flat = ff.fiberflat
     sp = frame  #- sp=spectra for this frame
 
     #- check for heliocentric correction
@@ -881,20 +882,25 @@ def apply_fiberflat(frame, fiberflat):
         # then interpolate to the grid in the frame
         # (it's different because we applied the inverse transform to the wave array
         # used for extraction to avoid resampling the data, see desispec.scripts.extract)
-        for fiber in range(ff.fiberflat.shape[0]) :
+        # The same fiberflat can be reused for frames with different shifts.
+        flat = flat.copy()
+        for fiber in range(flat.shape[0]) :
             good = (ff.ivar[fiber]>0)
             if np.sum(good)>0 :
-                ff.fiberflat[fiber] = np.interp(sp.wave,fiberflat_wave_in_frame_system[good],ff.fiberflat[fiber][good])
+                flat[fiber] = np.interp(sp.wave, fiberflat_wave_in_frame_system[good], ff.fiberflat[fiber][good])
                 # we do not modify the ivar because the correction is smaller than 1 flux bin
 
     #- update sp.ivar first since it depends upon the original sp.flux
-    sp.ivar=(sp.ivar>0)*(ff.ivar>0)*(ff.fiberflat>0)/( 1./((sp.ivar+(sp.ivar==0))*(ff.fiberflat**2+(ff.fiberflat==0))) + sp.flux**2/(ff.ivar*ff.fiberflat**4+(ff.ivar*ff.fiberflat==0)) )
+    sp.ivar = (sp.ivar > 0) * (ff.ivar > 0) * (flat > 0) / (
+        1. / ((sp.ivar + (sp.ivar == 0)) * (flat**2 + (flat == 0)))
+        + sp.flux**2 / (ff.ivar * flat**4 + (ff.ivar * flat == 0))
+    )
 
     #- Then update sp.flux, taking care not to divide by 0
-    ii = np.where(ff.fiberflat > 0)
-    sp.flux[ii] = sp.flux[ii] / ff.fiberflat[ii]
+    ii = np.where(flat > 0)
+    sp.flux[ii] = sp.flux[ii] / flat[ii]
 
-    badff = (ff.fiberflat == 0.0) | (ff.ivar == 0) | (ff.mask != 0)
+    badff = (flat == 0.0) | (ff.ivar == 0) | (ff.mask != 0)
     sp.mask[badff] |= specmask.BADFIBERFLAT
 
     log.info("done")
