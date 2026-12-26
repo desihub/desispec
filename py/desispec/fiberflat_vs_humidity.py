@@ -62,6 +62,11 @@ def _interpolated_fiberflat_vs_humidity(fiberflat_vs_humidity , humidity_indices
     w2=(humidity_index-humidity_indices[i1])/(humidity_indices[i2]-humidity_indices[i1])
     return w1*fiberflat_vs_humidity[i1]+w2*fiberflat_vs_humidity[i2]
 
+def _humidity_fit_band(wavelength):
+    """Return the mask of wavelengths (Angstrom) used in both humidity fits."""
+    return (wavelength > 4000.) & (wavelength < 4600.)
+
+
 def _fit_flat(wavelength,flux,ivar,fibers,mean_fiberflat_vs_humidity,humidity_array) :
     """
     Finds best fit interpolation of fiberflat templates that matches an input flux frame
@@ -78,7 +83,7 @@ def _fit_flat(wavelength,flux,ivar,fibers,mean_fiberflat_vs_humidity,humidity_ar
     Returns best_fit_flat best_fit_humidity (2D numpy array (n_fibers,n_wavelength) and float)
     """
     log = get_logger()
-    selection = (wavelength > 4000.) & (wavelength < 4600)
+    selection = _humidity_fit_band(wavelength)
     if np.sum(selection)==0 :
         message="incorrect wavelength range"
         log.error(message)
@@ -116,7 +121,9 @@ def _fit_flat(wavelength,flux,ivar,fibers,mean_fiberflat_vs_humidity,humidity_ar
     # and per wavelength when averaged over all fibers
     chi2 = np.sum(np.sum(tmp_ivar*(tmp_flux-tmp_flat)**2,axis=-1),axis=-1)
 
-    # chi2 is a 1D array with size = number of humidity bins
+    # A non-finite value can make argmin silently pick the first template.
+    if not np.all(np.isfinite(chi2)):
+        raise RuntimeError("Non-finite chi2 in fiberflat humidity fit")
 
     # index of minimum, but then we refine
     best_index=np.argmin(chi2)
@@ -164,6 +171,9 @@ def compute_humidity_corrected_fiberflat(calib_fiberflat, mean_fiberflat_vs_humi
     Apply a humidity-dependent correction to an input fiber flat
     Returns frame_fiberflat = calib_fiberflat / flat_vs_humidity_model(calib) * flat_vs_humidity_model(frame)
 
+    Both fits use fibers with a valid nightly flat throughout the fit
+    band. With fewer than two such sky fibers, use the telemetry humidity.
+
     Args:
         calib_fiberflat: desispec.FiberFlat object
         mean_fiberflat_vs_humidity: 3D numpy array (n_humidity,n_fibers,n_wavelength)
@@ -172,6 +182,9 @@ def compute_humidity_corrected_fiberflat(calib_fiberflat, mean_fiberflat_vs_humi
         frame: desispec.Frame object
 
     Returns modified desispec.FiberFlat object
+
+    Raises:
+        RuntimeError: if too few nightly flats are usable or a fit gives non-finite chi2 values
     """
     log = get_logger()
 
@@ -181,8 +194,15 @@ def compute_humidity_corrected_fiberflat(calib_fiberflat, mean_fiberflat_vs_humi
     humidity_selection = np.abs(humidity_array - current_humidity)<20
 
     log.info("using nightly flat to fit for the best fit nightly flat humidity")
-    selection = np.sum(calib_fiberflat.ivar!=0,axis=1)>10
-    good_flat_fibers = np.where(selection)[0]
+    # Both fits normalize by medians over all pixels in the fit band,
+    # including zero-weight pixels. Keep bad flats out of both medians.
+    flat = calib_fiberflat.fiberflat
+    valid = (calib_fiberflat.mask == 0) & (calib_fiberflat.ivar > 0) & np.isfinite(flat) & (flat > 0)
+    good_flat = np.all(valid[:, _humidity_fit_band(calib_fiberflat.wave)], axis=1)
+    good_flat &= np.sum(calib_fiberflat.ivar != 0, axis=1) > 10
+    good_flat_fibers = np.where(good_flat)[0]
+    if good_flat_fibers.size < 2:
+        raise RuntimeError("Too few valid fibers to fit the nightly flat humidity")
     flat2, hum2 = _fit_flat(calib_fiberflat.wave, calib_fiberflat.fiberflat, calib_fiberflat.ivar,
             good_flat_fibers, mean_fiberflat_vs_humidity[humidity_selection], humidity_array[humidity_selection])
 
@@ -198,7 +218,11 @@ def compute_humidity_corrected_fiberflat(calib_fiberflat, mean_fiberflat_vs_humi
                 band   = camera[0]
         badfibermask = get_skysub_fiberbitmask_val(band=band)
         selection = (frame.fibermap["OBJTYPE"]=="SKY") & (frame.fibermap["FIBERSTATUS"] & badfibermask == 0) & (np.sum(ivar!=0,axis=1)>10)
-        if np.sum(selection)>0 :
+        # A frame and its flat can round a wavelength at the band edge differently.
+        selection &= np.all(valid[:, _humidity_fit_band(frame.wave)], axis=1)
+        # With only one sky fiber the per-wavelength median divides out
+        # the entire signal and every template fits equally well.
+        if np.count_nonzero(selection) >= 2:
             good_sky_fibers = np.where(selection)[0]
             heliocor=frame.meta['HELIOCOR']
             frame_wave_in_fiberflat_system  = frame.wave/heliocor
@@ -208,7 +232,9 @@ def compute_humidity_corrected_fiberflat(calib_fiberflat, mean_fiberflat_vs_humi
                 ok=(ivar[fiber]>0)
                 tmp_flux[fiber] = np.interp(frame.wave,frame_wave_in_fiberflat_system[ok],frame.flux[fiber][ok])
                 tmp_ivar[fiber] = np.interp(frame.wave,frame_wave_in_fiberflat_system[ok],ivar[fiber][ok])
-            flat1, hum1  = _fit_flat(frame.wave, tmp_flux*flat2/calib_fiberflat.fiberflat, tmp_ivar, good_sky_fibers,
+            tmp_flux = tmp_flux * flat2
+            np.divide(tmp_flux, flat, out=tmp_flux, where=valid)
+            flat1, hum1  = _fit_flat(frame.wave, tmp_flux, tmp_ivar, good_sky_fibers,
                     mean_fiberflat_vs_humidity[humidity_selection], humidity_array[humidity_selection])
     if flat1 is None :
         log.info("use input humidity = {:.2f}".format(current_humidity))
