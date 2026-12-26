@@ -268,10 +268,12 @@ def refine_solution(y,w,y_id,w_id,deg=3,tolerance=5.) :
         for i,wi in zip(unmatched_indices,wy[unmatched_indices]) :
             dist=np.abs(wi-w)
             jj=np.argsort(dist)
-            for j,o in enumerate(jj) :
+            for rank, j in enumerate(jj):
                 if j in w_id :
                     continue
-                if dist[j]<mdiff0 or ( o<jj.size-1 and dist[j]<mdiff1 and dist[j]<0.3*dist[jj[o+1]]) :
+                if dist[j] < mdiff0 or (
+                    rank + 1 < jj.size and dist[j] < mdiff1 and dist[j] < 0.3 * dist[jj[rank + 1]]
+                ):
                     y_id=np.append(y_id,i)
                     w_id=np.append(w_id,j)
                     break

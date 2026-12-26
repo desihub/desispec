@@ -20,6 +20,27 @@ from desispec.scripts import bootcalib as bootscript
 
 from .util import installed
 
+class TestRefineSolution(unittest.TestCase):
+
+    def test_closest_line(self):
+        """The line near 5010 is closer than the first one within tolerance."""
+        pixels = np.array([0., 10., 20., 30., 40.])
+        waves = np.array([5000., 5009., 5010.05, 5020., 5030., 5040.])
+        iy, iw, _, _ = desiboot.refine_solution(
+            pixels, waves, np.array([0, 2, 3, 4]), np.array([0, 3, 4, 5]), deg=1)
+        np.testing.assert_array_equal(waves[iw[iy == 1]], [5010.05])
+
+    def test_next_closest_line(self):
+        """A weak match at 5052.5 needs to be well separated from the next candidate."""
+        pixels = np.array([0., 20., 40., 50., 86.])
+        for extra, expected in [([], [5052.5]), ([5053.1], [])]:
+            with self.subTest(extra=extra):
+                waves = np.array([5000., 5020., 5040., 5052.5, *extra, 5086.])
+                iy, iw, _, _ = desiboot.refine_solution(
+                    pixels, waves, np.array([0, 1, 2, 4]), np.array([0, 1, 2, len(waves)-1]), deg=1)
+                np.testing.assert_array_equal(waves[iw[iy == 3]], expected)
+
+
 class TestBoot(unittest.TestCase):
 
     @classmethod
