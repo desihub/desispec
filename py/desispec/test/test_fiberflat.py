@@ -19,6 +19,7 @@ from desispec.maskbits import specmask
 from desispec.resolution import Resolution
 from desispec.frame import Frame
 from desispec.fiberflat import FiberFlat
+from desispec.fiberflat_vs_humidity import compute_humidity_corrected_fiberflat, _fit_flat
 from desispec.fiberflat import compute_fiberflat, apply_fiberflat
 from desispec.fiberflat import average_fiberflat, autocalib_fiberflat, gradient_correction
 from desiutil.log import get_logger
@@ -383,6 +384,61 @@ class TestFiberFlat(unittest.TestCase):
         # run it
         args = ffscript.parse(options=argstr)
         ffscript.main(args)
+
+
+class TestFiberFlatHumidity(unittest.TestCase):
+
+    def setUp(self):
+        from astropy.io.fits import Header
+
+        # The nightly flat is at 20% humidity. The sky has a dip that
+        # varies across fibers and matches the template at 25%.
+        self.wave = np.arange(3900., 4701., 25.)
+        self.humidity = np.arange(10., 31., 5.)
+        self.models = np.ones((5, 7, self.wave.size))
+        self.models[:, :, self.wave == 4350] += (
+            np.arange(-2, 3)[:, None, None] * np.array([-2, -1, 0, 0, 0, 1, 2])[None, :, None] * 0.05)
+        ivar = np.ones_like(self.models[0])
+        self.flat = FiberFlat(self.wave, self.models[2].copy(), ivar.copy(), header=Header())
+        fmap = Table(dict(FIBER=np.arange(7), OBJTYPE=['SKY']*7, FIBERSTATUS=np.zeros(7, dtype=int)))
+        self.frame = Frame(self.wave, self.models[3].copy(), ivar, fibermap=fmap,
+                           meta=dict(CAMERA='b5', HELIOCOR=1.), suppress_res_warning=True)
+
+    def fit(self):
+        return compute_humidity_corrected_fiberflat(self.flat, self.models, self.humidity, 22., self.frame)
+
+    def test_bad_sky_flat(self):
+        # A zero elsewhere in the spectrum must not trigger a division either.
+        self.flat.fiberflat[0, 0] = 0.
+        self.flat.fiberflat[1, self.wave == 4350] = 0.
+        with np.errstate(divide='raise', invalid='raise'):
+            result = self.fit()
+        self.assertAlmostEqual(result.header['CALFHUM'], 20.)
+        self.assertAlmostEqual(result.header['EXPFHUM'], 25.)
+        np.testing.assert_allclose(result.fiberflat[2:], self.models[3, 2:])
+
+    def test_masked_sky_flats(self):
+        self.frame.fibermap['OBJTYPE'][4:] = 'TGT'
+        self.flat.mask[:3, self.wave == 4350] = 1
+        self.assertEqual(self.fit().header['EXPFHUM'], 22.)
+
+    def test_frame_band_edge(self):
+        # The frame can include the sample stored at exactly 4000 A in the flat.
+        self.frame.wave = self.wave.copy()
+        self.frame.wave[self.wave == 4000] += 1.e-10
+        self.frame.fibermap['OBJTYPE'][2:] = 'TGT'
+        self.flat.fiberflat[0, self.wave == 4000] = 0.
+        self.assertEqual(self.fit().header['EXPFHUM'], 22.)
+
+    def test_no_usable_nightly_flats(self):
+        self.flat.ivar[:, self.wave == 4350] = 0.
+        with self.assertRaisesRegex(RuntimeError, 'Too few valid fibers'):
+            self.fit()
+
+    def test_nonfinite_chi2(self):
+        self.flat.ivar[0, self.wave == 4350] = np.nan
+        with self.assertRaisesRegex(RuntimeError, 'chi2'):
+            _fit_flat(self.wave, self.flat.fiberflat, self.flat.ivar, np.arange(7), self.models, self.humidity)
 
 
 class TestFiberFlatObject(unittest.TestCase):
