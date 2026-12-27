@@ -987,10 +987,11 @@ def correct_image_via_model(image, niter=5, cte_params_filename=None):
 
     outimage = copy.deepcopy(image)
 
-    previous_rms = 0.
+    previous_rms = dict()  # rms of the previous correction, per amplifier
     for i in range(niter):
         outmodel = get_rowbyrow_image_model(outimage)
         cteimage = outmodel.copy()
+        converged = True
 
         for ampname in amp:
             ampreg = amp[ampname]
@@ -1016,10 +1017,13 @@ def correct_image_via_model(image, niter=5, cte_params_filename=None):
             correction_amp = imamp - cteimage[ampreg]
             mn, med, rms = sigma_clipped_stats(correction_amp)
             log.info(
-                f'Correcting CTE, iteration {i}, correction rms {rms:6.3f}')
-            if abs(rms-previous_rms)<0.1 :
-                break
-            previous_rms =rms
+                f'Correcting CTE amp {ampname}, iteration {i}, correction rms {rms:6.3f}')
+            if ampname not in previous_rms or abs(rms-previous_rms[ampname]) >= 0.1:
+                converged = False
+            previous_rms[ampname] = rms
         correction = cteimage - outmodel
         outimage.pix = image.pix - correction
+        # only stop once every amplifier has been corrected and has converged
+        if converged:
+            break
     return outimage
