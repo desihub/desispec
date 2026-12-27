@@ -5,7 +5,10 @@ desispec Change Log
 0.73.7 (unreleased)
 -------------------
 
-* No changes yet.
+* Fix convergence check of the CTE correction for images with several affected
+  amplifiers, which could leave some of them uncorrected (issue `#2857`_).
+
+.. _`#2857`: https://github.com/desihub/desispec/issues/2857
 
 0.73.6 (2026-12-04)
 -------------------
